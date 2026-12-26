@@ -260,7 +260,7 @@ EXCLUDED_DIRS = {
 }
 
 # Keep in sync with SKILL.md `version:` — the linter advertises it.
-LINTER_VERSION = "2.0.0"
+LINTER_VERSION = "2.1.0"
 
 SEVERITY_WEIGHTS = {
     "HIGH": 10,

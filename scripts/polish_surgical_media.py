@@ -46,7 +46,7 @@ from preflight_video_polish import (
     wcag_contrast_ratio,
 )
 
-LINTER_VERSION = "2.0.0"
+LINTER_VERSION = "2.1.0"
 
 STORYBOARD_LOOKS: dict[str, dict[str, Any]] = {
     "obsidian_telemetry": {

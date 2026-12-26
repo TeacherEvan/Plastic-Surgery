@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
-LINTER_VERSION = "2.0.0"
+LINTER_VERSION = "2.1.0"
 
 SEVERITY_WEIGHTS = {"HIGH": 10, "MEDIUM": 5, "LOW": 2}
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}

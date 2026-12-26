@@ -57,7 +57,7 @@ class SkillConformanceTests(unittest.TestCase):
 
         fm, body = _split_frontmatter(text)
         self.assertEqual(fm["name"], SKILL_NAME)
-        self.assertEqual(fm["version"], "2.0.0")
+        self.assertEqual(fm["version"], "2.1.0")
         desc = fm["description"]
         self.assertIsInstance(desc, str)
         self.assertLessEqual(len(desc), 60)
@@ -172,7 +172,7 @@ class SyncSkillTests(unittest.TestCase):
             (REPO / "scripts").glob("polish_*.py")
         ):
             self.assertIn(p.name, installer)
-            self.assertIn('LINTER_VERSION = "2.0.0"', p.read_text(encoding="utf-8"))
+            self.assertIn('LINTER_VERSION = "2.1.0"', p.read_text(encoding="utf-8"))
         for p in sorted((REPO / "references").glob("*.md")):
             self.assertIn(p.name, installer)
         for p in sorted((REPO / "schemas").glob("*.json")):

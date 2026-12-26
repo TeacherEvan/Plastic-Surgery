@@ -37,7 +37,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-LINTER_VERSION = "2.0.0"
+LINTER_VERSION = "2.1.0"
 
 TIERS: dict[str, dict[str, int]] = {
     "low": {
