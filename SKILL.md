@@ -1,7 +1,7 @@
 ---
 name: plastic-surgery
 description: "Use when overhauling 2D UI, 3D Three.js, or video visuals."
-version: 2.1.0
+version: 2.2.0
 author: "TeacherEvan, Fenrie (Lea's AI wolf), Hermes Agent"
 license: MIT
 platforms: [linux, macos, windows]
@@ -139,6 +139,7 @@ Run automated gates (see `## Verification`), drive mobile `390 px` coarse-pointe
 - **Check all three preference queries and `any-pointer: coarse`.** Hybrid touch laptops need `any-pointer: coarse`; WCAG 2.2 baseline expects `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, and `scroll-margin-top` under sticky bars.
 - **Guard against silent CSS & layout traps.** Avoid `* { transition-duration: ... !important }` global overrides, `scale()` on `width: 100%` root containers (`scrollWidth > innerWidth`), single-row mobile nav clipping, `.reveal` hidden without JS fallback, unmerged `twMerge` variant groups, and `backdrop-filter` on repeated cards.
 - **Respect 3D resource & color contracts.** Never mix sRGB albedo with linear data maps, never skip `OutputPass` or run tone mapping twice, never rely on `material.dispose()` to free textures, never ignore `pmrem.dispose()` vs `renderer.dispose()`, and check `THREE.REVISION` (`PCFSoftShadowMap` removed in r186).
+- **Watch Blender 4.2+/5.x glTF export traps.** `mat.blend_method = "CLIP"` exports `alphaMode: "BLEND"` unless a `ShaderNodeMath(GREATER_THAN)` gates `Principled BSDF [Alpha]` for `MASK`; closed solids need `mat.use_backface_culling = True` to avoid `doubleSided: true`; batch non-landmark skinned meshes by material on a shared Armature instead of per-bone to cut draw calls.
 - **Canvas game HUDs require legibility verification.** If `interactive-ui-design` is available in your harness, run its Step 4.7 HUD legibility pass; otherwise verify before/during/after state clarity and smallest-cell readability directly in screenshots.
 - **Video post-production traps.** Never use `ffmpeg -f concat -c copy` on mixed inputs (causes VFR), never place `#` comments inside quoted `-vf` strings, always pair `anullsrc` with generated bumpers, and always write to a new output file in one `filter_complex` pass.
 - **Photo-led 16:9 layout needs an explicit alignment pass.** Mode A's palette/easing polish alone leaves the `youtube_long` editorial caption pill below the 972px strict line and credits at the bottom of the frame. Set `platform.caption_style: "sticker"`, pin boxless `kinetic_captions` with `y_anchor ≈ 0.80`, `stroke_width ≈ 3`, `max_width_frac ≈ 0.82`, move image `attribution_y` to ≈132 (top-left safe corner), and vary camera `pan_x/pan_y` within 0.45–0.55 plus easings across beats. `centered_hero` from `style_lint` is expected for full-bleed photo plates — human contact-sheet review is the real gate.

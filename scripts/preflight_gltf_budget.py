@@ -37,7 +37,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-LINTER_VERSION = "2.1.0"
+LINTER_VERSION = "2.2.0"
 
 TIERS: dict[str, dict[str, int]] = {
     "low": {
@@ -250,11 +250,20 @@ def probe_image(data: bytes) -> tuple[tuple[int, int] | None, str]:
 
 
 class AssetAuditor:
-    def __init__(self, path: str, tier: str = "medium") -> None:
+    def __init__(
+        self,
+        path: str,
+        tier: str = "medium",
+        *,
+        allow_uncompressed_geometry: bool = False,
+        allow_uncompressed_textures: bool = False,
+    ) -> None:
         self.path = path
         self.base_dir = Path(path).resolve().parent
         self.tier = tier
         self.budget = TIERS[tier]
+        self.allow_uncompressed_geometry = allow_uncompressed_geometry
+        self.allow_uncompressed_textures = allow_uncompressed_textures
         self.defects: list[dict[str, Any]] = []
         self.stats: dict[str, Any] = {}
 
@@ -449,6 +458,13 @@ class AssetAuditor:
                 f"{material_count} materials exceeds the {self.tier} tier ceiling of {b['materials']}.",
                 "Atlas shared materials — each material is a separate draw call and shader variant.",
             )
+        if material_count > 0 and primitives >= 32 and primitives >= material_count * 3:
+            self._add(
+                "GLTF_UNBATCHED_PRIMITIVES",
+                "LOW",
+                f"{primitives} primitives across only {material_count} materials — draw calls are fragmented by per-part meshes.",
+                "Batch static primitives by material (mergeGeometries) or join skinned meshes by material in Blender on a shared Armature.",
+            )
 
     def _check_compression_and_lods(
         self, gltf: dict[str, Any], triangles: int, image_count: int
@@ -458,14 +474,22 @@ class AssetAuditor:
             {"KHR_draco_mesh_compression", "EXT_meshopt_compression"} & used
         )
         texture_compressed = bool({"KHR_texture_basisu", "EXT_texture_webp"} & used)
-        if triangles > 0 and not geometry_compressed:
+        if (
+            triangles > 0
+            and not geometry_compressed
+            and not self.allow_uncompressed_geometry
+        ):
             self._add(
                 "GLTF_UNCOMPRESSED_GEOMETRY",
                 "MEDIUM",
                 "No Draco or meshopt compression — the mesh ships uncompressed (3-10x larger).",
                 "Re-export with Draco (static meshes) or meshopt (mobile / streamed scenes).",
             )
-        if image_count and not texture_compressed:
+        if (
+            image_count
+            and not texture_compressed
+            and not self.allow_uncompressed_textures
+        ):
             self._add(
                 "GLTF_UNCOMPRESSED_TEXTURES",
                 "MEDIUM",
@@ -548,6 +572,21 @@ class AssetAuditor:
                 "LOW",
                 f"{no_material_meshes} mesh(es) have no material assigned.",
                 "Assign a material to every mesh.",
+            )
+        self._check_opaque_double_sided(materials)
+
+    def _check_opaque_double_sided(self, materials: list[dict[str, Any]]) -> None:
+        opaque_double_sided = [
+            str(m.get("name", "<unnamed>"))
+            for m in materials
+            if m.get("alphaMode", "OPAQUE") == "OPAQUE" and m.get("doubleSided") is True
+        ]
+        if opaque_double_sided:
+            self._add(
+                "GLTF_OPAQUE_DOUBLE_SIDED",
+                "LOW",
+                f"{len(opaque_double_sided)} opaque material(s) set doubleSided=true ({', '.join(opaque_double_sided[:4])}), disabling backface culling.",
+                "Enable backface culling (Blender: mat.use_backface_culling = True) on closed watertight solids.",
             )
 
     def _check_scale(self, gltf: dict[str, Any]) -> None:
@@ -727,6 +766,16 @@ def main() -> int:
         default=None,
         help="Exit 1 when a defect at or above this severity is present.",
     )
+    parser.add_argument(
+        "--allow-uncompressed-geometry",
+        action="store_true",
+        help="Suppress GLTF_UNCOMPRESSED_GEOMETRY for runtimes without Draco/meshopt decoders (e.g. Godot 4.3 WebGL2).",
+    )
+    parser.add_argument(
+        "--allow-uncompressed-textures",
+        action="store_true",
+        help="Suppress GLTF_UNCOMPRESSED_TEXTURES for runtimes without KTX2/WebP transcoders.",
+    )
     args = parser.parse_args()
 
     if not os.path.isfile(args.asset):
@@ -739,7 +788,12 @@ def main() -> int:
         print(f"error: could not parse {args.asset}: {exc}", file=sys.stderr)
         return 2
 
-    auditor = AssetAuditor(args.asset, args.tier)
+    auditor = AssetAuditor(
+        args.asset,
+        args.tier,
+        allow_uncompressed_geometry=args.allow_uncompressed_geometry,
+        allow_uncompressed_textures=args.allow_uncompressed_textures,
+    )
     stats = auditor.audit(gltf, binary)
 
     penalty = sum(SEVERITY_WEIGHTS.get(d["severity"], 2) for d in auditor.defects)

@@ -143,6 +143,13 @@ npx @gltf-transform/cli optimize in.glb out.glb \
 Texture codec choice per platform: **KTX2 + UASTC** (high quality, universal), **ETC1S**
 (smallest, slight quality loss), **BC7/ASTC** (desktop/Apple GPUs, large but fast).
 
+**Blender 4.2+ / 5.x → glTF 2.0 Export Hygiene:**
+
+- **Alpha Masking (`MASK` vs `BLEND`):** Blender 4.2+/5.x ignores `mat.blend_method = "CLIP"` in the glTF exporter and silently falls back to `alphaMode: "BLEND"` (causing sorting artifacts on decals). Gate `Principled BSDF [Alpha]` through `ShaderNodeMath(GREATER_THAN, 0.45)` so the exporter emits `"alphaMode": "MASK"` with `"alphaCutoff": 0.45`.
+- **Single-Sided Closed Solids:** Blender materials default to `use_backface_culling = False`, exporting `"doubleSided": true` on every opaque mesh. Set `mat.use_backface_culling = True` for watertight closed solids.
+- **Zero-Texture Gradients (`COLOR_0`):** Write linear RGBA gradients onto a `FLOAT_COLOR` `POINT` color attribute (`export_vertex_color="ACTIVE"`) to add painterly shading and consolidate multi-colorway materials without extra image textures.
+- **Non-Draco Runtimes:** For engines without Draco/KTX2 decoders (e.g., Godot 4.3 WebGL2), pass `--allow-uncompressed-geometry --allow-uncompressed-textures` to `preflight_gltf_budget.py`.
+
 ---
 
 ## 3. glTF 2.0 Runtime Contract in Three.js
@@ -949,7 +956,7 @@ const url = renderer.domElement.toDataURL('image/png'); // call immediately afte
 12. **Baking lighting into albedo.** The asset looks correct only under the author's light.
 13. **8-bit render targets for HDR pipelines.** Highlights clip; bloom produces flat white.
 14. **Post-processing on Low tier.** Full-screen passes are cheaper to drop than geometry.
-15. **Merging skinned geometry.** Breaks the skeleton; the mesh renders in T-pose.
+15. **Merging skinned geometry at runtime.** `THREE.BufferGeometryUtils.mergeGeometries()` strips skinning weights and breaks the skeleton; if you need fewer draw calls on a rigged character, join non-landmark meshes **by material** at authoring time in Blender (`bpy.ops.object.join()` on meshes sharing one Armature), which preserves all vertex groups.
 16. **Unbounded `clock.getDelta()`.** A tab resume returns a multi-second delta and the camera
     teleports through walls.
 17. **Every frame allocates `new THREE.Vector3()`.** GC pressure shows up as periodic stutter.
@@ -1096,6 +1103,8 @@ python3 scripts/preflight_gltf_budget.py asset.glb --tier medium --fail-on high
 | `GLTF_NORMAL_MAP_WITHOUT_TANGENTS` | LOW | Normal map present but no `TANGENT` attribute |
 | `GLTF_PRIMITIVE_WITHOUT_MATERIAL` | LOW | A primitive with no material renders with the default material |
 | `GLTF_MESH_WITHOUT_MATERIAL` | LOW | A mesh with no material assigned |
+| `GLTF_UNBATCHED_PRIMITIVES` | LOW | High primitive count across few materials (fragmented draw calls) |
+| `GLTF_OPAQUE_DOUBLE_SIDED` | LOW | Opaque material sets `doubleSided: true`, disabling backface culling |
 
 ---
 

@@ -78,3 +78,7 @@ re-classified every constructor allocation as a per-frame allocation.
 against a tier budget, not heuristics. Still read the message: `GLTF_SCALE_SUSPICIOUS` fires
 on geometry whose extent is outside `[0.01, 1000]` units, which is right for a metre-unit
 asset but worth a second look for a deliberately microscopic or macro-scale one.
+
+- **`--allow-uncompressed-geometry` / `--allow-uncompressed-textures`:** Pass these when auditing assets for runtimes without Draco/meshopt or KTX2/WebP decoders (such as Godot 4.3 WebGL2).
+- **`GLTF_UNBATCHED_PRIMITIVES` (LOW):** Fires when `primitives >= 32` and `primitives >= materials * 3`. Authoring-time `bpy.ops.object.join()` by material on a shared Armature preserves skinning while cutting draw calls.
+- **`GLTF_OPAQUE_DOUBLE_SIDED` (LOW):** Fires on opaque materials with `doubleSided: true`; leaves `MASK`/`BLEND` thin cards alone. Enable `use_backface_culling = True` on closed solids.

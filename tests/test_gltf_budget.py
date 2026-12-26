@@ -530,6 +530,94 @@ class CliGate(unittest.TestCase):
             self.assertEqual(stdout_report, file_report)
             jsonschema.validate(instance=stdout_report, schema=schema)
 
+    def test_unbatched_primitives_and_opaque_double_sided_rules(self) -> None:
+        gltf_frag = base_gltf(10)
+        gltf_frag["materials"] = [
+            {
+                "name": "MatA",
+                "doubleSided": True,
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]},
+            },
+            {
+                "name": "MatB",
+                "alphaMode": "MASK",
+                "doubleSided": True,
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]},
+            },
+        ]
+        gltf_frag["meshes"][0]["primitives"] = [
+            {
+                "attributes": {"POSITION": 0},
+                "indices": 2,
+                "material": i % 2,
+                "mode": 4,
+            }
+            for i in range(36)
+        ]
+        _, codes, defects = audit_glb(gltf_frag, tier="medium")
+        self.assertIn("GLTF_UNBATCHED_PRIMITIVES", codes)
+        self.assertIn("GLTF_OPAQUE_DOUBLE_SIDED", codes)
+        sev = {d["code"]: d["severity"] for d in defects}
+        self.assertEqual(sev["GLTF_UNBATCHED_PRIMITIVES"], "LOW")
+        self.assertEqual(sev["GLTF_OPAQUE_DOUBLE_SIDED"], "LOW")
+
+        # 20 primitives across 10 materials (< 32 primitives and < 3x) + MASK doubleSided only -> silent
+        gltf_ok = base_gltf(10)
+        gltf_ok["materials"] = [
+            {
+                "name": f"Mask{i}",
+                "alphaMode": "MASK",
+                "doubleSided": True,
+                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]},
+            }
+            for i in range(10)
+        ]
+        gltf_ok["meshes"][0]["primitives"] = [
+            {
+                "attributes": {"POSITION": 0},
+                "indices": 2,
+                "material": i % 10,
+                "mode": 4,
+            }
+            for i in range(20)
+        ]
+        _, codes_ok, _ = audit_glb(gltf_ok, tier="medium")
+        self.assertNotIn("GLTF_UNBATCHED_PRIMITIVES", codes_ok)
+        self.assertNotIn("GLTF_OPAQUE_DOUBLE_SIDED", codes_ok)
+
+    def test_allow_uncompressed_flags_in_auditor_and_cli(self) -> None:
+        png = make_png(64, 64)
+        gltf = base_gltf(10)
+        gltf["images"] = [{"mimeType": "image/png", "bufferView": 0}]
+        gltf["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": len(png)}]
+        gltf["buffers"] = [{"byteLength": len(png)}]
+        gltf["textures"] = [{"source": 0}]
+        glb_bytes = make_glb(gltf, binary=png)
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "plain.glb"
+            path.write_bytes(glb_bytes)
+            loaded, bin_chunk = load_asset(str(path))
+            aud = AssetAuditor(
+                str(path),
+                "medium",
+                allow_uncompressed_geometry=True,
+                allow_uncompressed_textures=True,
+            )
+            aud.audit(loaded, bin_chunk)
+            self.assertEqual(aud.defects, [])
+
+        r = self._run(
+            glb_bytes,
+            "--tier",
+            "medium",
+            "--allow-uncompressed-geometry",
+            "--allow-uncompressed-textures",
+            "--fail-on",
+            "low",
+        )
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
