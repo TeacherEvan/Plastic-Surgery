@@ -567,6 +567,82 @@ class ThreeJsRules(unittest.TestCase):
         self.assertIn("THREE_MISSING_ROOM_ENV_DISPOSE", codes)
         self.assertIn("THREE_UNBOUNDED_CLOCK_DELTA", codes)
 
+    def test_mjs_and_cjs_lerp_detected(self) -> None:
+        r = self._scan(
+            {
+                "anim.mjs": "this.x += (target - this.x) * 0.1;\n",
+                "anim.cjs": "pos.lerp(target, 0.2);\n",
+            }
+        )
+        codes = [d["code"] for d in r["defects"]]
+        self.assertEqual(codes.count("FRAME_RATE_DEPENDENT_LERP"), 2)
+
+    def test_clock_delta_clamp_is_scoped_locally(self) -> None:
+        r_unbounded = self._scan(
+            {
+                "a.ts": (
+                    "import * as THREE from 'three';\n"
+                    "const renderer = new THREE.WebGLRenderer();\n"
+                    "renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));\n"
+                    "const dt = clock.getDelta();\n"
+                )
+            }
+        )
+        self.assertIn(
+            "THREE_UNBOUNDED_CLOCK_DELTA", [d["code"] for d in r_unbounded["defects"]]
+        )
+
+        r_inline = self._scan(
+            {
+                "a.ts": (
+                    "import * as THREE from 'three';\n"
+                    "const dt = Math.min(clock.getDelta(), 0.1);\n"
+                )
+            }
+        )
+        self.assertNotIn(
+            "THREE_UNBOUNDED_CLOCK_DELTA", [d["code"] for d in r_inline["defects"]]
+        )
+
+        r_next_line = self._scan(
+            {
+                "a.ts": (
+                    "import * as THREE from 'three';\n"
+                    "let dt = clock.getDelta();\n"
+                    "dt = Math.min(dt, 0.1);\n"
+                )
+            }
+        )
+        self.assertNotIn(
+            "THREE_UNBOUNDED_CLOCK_DELTA", [d["code"] for d in r_next_line["defects"]]
+        )
+
+    def test_pixel_ratio_uses_stripped_code_line(self) -> None:
+        r_ignored = self._scan(
+            {
+                "a.ts": (
+                    "import * as THREE from 'three';\n"
+                    "/* renderer.setPixelRatio(window.devicePixelRatio); */\n"
+                    "const note = 'setPixelRatio(window.devicePixelRatio)';\n"
+                )
+            }
+        )
+        self.assertNotIn(
+            "THREE_UNCLAMPED_PIXEL_RATIO", [d["code"] for d in r_ignored["defects"]]
+        )
+
+        r_bypass = self._scan(
+            {
+                "a.ts": (
+                    "import * as THREE from 'three';\n"
+                    "renderer.setPixelRatio(window.devicePixelRatio /* Math.min */);\n"
+                )
+            }
+        )
+        self.assertIn(
+            "THREE_UNCLAMPED_PIXEL_RATIO", [d["code"] for d in r_bypass["defects"]]
+        )
+
 
 class CliGate(unittest.TestCase):
     def _run(

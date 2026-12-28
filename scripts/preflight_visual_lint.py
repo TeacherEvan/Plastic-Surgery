@@ -160,6 +160,9 @@ RE_THREE_ROOM_ENV_ANON = re.compile(
     r"fromScene\s*\(\s*new\s+(?:THREE\.)?RoomEnvironment\s*\("
 )
 RE_THREE_GET_DELTA = re.compile(r"\.getDelta\s*\(\s*\)")
+RE_GET_DELTA_ASSIGN = re.compile(
+    r"(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\.getDelta\s*\(\s*\)"
+)
 RE_FOCUS_SELECTOR = re.compile(r":focus(?:-visible|-within)?\b", re.IGNORECASE)
 RE_OUTLINE_NONE = re.compile(r"\boutline\s*:\s*(?:none|0)\b", re.IGNORECASE)
 RE_FOCUS_REPLACEMENT = re.compile(
@@ -237,6 +240,7 @@ def extract_inline_scripts(content: str) -> str:
 
 
 JS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+LERP_EXTS = JS_EXTS | {".py", ".gd"}
 STYLE_EXTS = {".css", ".scss", ".sass", ".less"}
 MARKUP_EXTS = {".html", ".jsx", ".tsx", ".svelte", ".vue"}
 SUPPORTED_EXTS = STYLE_EXTS | MARKUP_EXTS | JS_EXTS | {".py", ".gd"}
@@ -299,6 +303,31 @@ def _strip_balanced_parens(text: str) -> str:
         elif depth == 0:
             out.append(ch)
     return "".join(out)
+
+
+def _is_delta_line_clamped(code_lines: list[str], idx: int, line: str) -> bool:
+    if RE_PIXEL_RATIO_CLAMPED.search(line):
+        return True
+    if idx >= 2:
+        prev = code_lines[idx - 2]
+        if prev.rstrip().endswith(("(", ",")) and RE_PIXEL_RATIO_CLAMPED.search(prev):
+            return True
+    m_assign = RE_GET_DELTA_ASSIGN.search(line)
+    if m_assign:
+        var_pat = re.compile(rf"\b{re.escape(m_assign.group(1))}\b")
+        for follow in code_lines[idx : idx + 3]:
+            if RE_PIXEL_RATIO_CLAMPED.search(follow) and var_pat.search(follow):
+                return True
+    return False
+
+
+def _first_unbounded_clock_delta(code_lines: list[str]) -> int | None:
+    for idx, line in enumerate(code_lines, 1):
+        if RE_THREE_GET_DELTA.search(line) and not _is_delta_line_clamped(
+            code_lines, idx, line
+        ):
+            return idx
+    return None
 
 
 def _has_renderer_dispose(code: str) -> bool:
@@ -627,7 +656,7 @@ class VisualAuditor:
                     )
 
         m_lerp = RE_FIXED_LERP_ASSIGN.search(line) or RE_FIXED_LERP_FN.search(line)
-        if m_lerp and ext in {".js", ".ts", ".jsx", ".tsx", ".py", ".gd"}:
+        if m_lerp and ext in LERP_EXTS:
             self._add_defect(
                 rel_path,
                 idx,
@@ -657,7 +686,7 @@ class VisualAuditor:
         has_render_loop: bool,
         alloc_in_func: set[int],
     ) -> None:
-        m_pr = RE_SET_PIXEL_RATIO.search(line)
+        m_pr = RE_SET_PIXEL_RATIO.search(code_line)
         if m_pr:
             arg = m_pr.group(1)
             if RE_PIXEL_RATIO_UNCLAMPED.search(
@@ -668,7 +697,7 @@ class VisualAuditor:
                     idx,
                     "THREE_UNCLAMPED_PIXEL_RATIO",
                     "HIGH",
-                    f"setPixelRatio() uses the raw devicePixelRatio without a clamp: '{stripped[:70]}'.",
+                    f"setPixelRatio() uses the raw devicePixelRatio without a clamp: '{code_line.strip()[:70]}'.",
                     "Clamp the buffer scale: renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)).",
                 )
 
@@ -1056,11 +1085,11 @@ class VisualAuditor:
                 "Assign const roomEnv = new RoomEnvironment(); ... roomEnv.dispose(); after pmrem.fromScene(roomEnv, ...).",
             )
 
-        if RE_THREE_GET_DELTA.search(code) and not RE_PIXEL_RATIO_CLAMPED.search(code):
-            self._flag_first_match(
+        delta_line = _first_unbounded_clock_delta(code_lines)
+        if delta_line is not None:
+            self._add_defect(
                 rel_path,
-                code_lines,
-                RE_THREE_GET_DELTA,
+                delta_line,
                 "THREE_UNBOUNDED_CLOCK_DELTA",
                 "MEDIUM",
                 "clock.getDelta() used without Math.min/clamp; a backgrounded tab returns a multi-second delta.",
