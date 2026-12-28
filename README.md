@@ -18,10 +18,12 @@ Plastic Surgery is an agent skill for **Nous Hermes Agent**, **Google Antigravit
 | [scripts/preflight_video_polish.py](./scripts/preflight_video_polish.py) | Zero-mutation `surgical-media` storyboard & MP4 auditor (palette contrast, easings, safe zones, H.264/BT.709/`+faststart`, loudness, `signalstats`) |
 | [scripts/polish_surgical_media.py](./scripts/polish_surgical_media.py) | Non-destructive Mode A storyboard/3D polisher (SHA-256 immutable proof) & Mode B single-pass FFmpeg + `loudnorm` + `--qc-frames` engine |
 | [scripts/conform.py](./scripts/conform.py) | Shared family conformance validator |
+| [scripts/run-ci-locally.py](./scripts/run-ci-locally.py) | Local CI replay script matching `.github/workflows/skill-ci.yml` |
 | [scripts/sync-skill.sh](./scripts/sync-skill.sh) | Cross-target skill mirror sync (`check`, `sync`, `verify`, `list`) across all 8 agent homes |
 | [schemas/visual-lint-report.schema.json](./schemas/visual-lint-report.schema.json) | JSON Schema `2020-12` contract for `preflight_visual_lint.py --json` |
 | [schemas/gltf-budget-report.schema.json](./schemas/gltf-budget-report.schema.json) | JSON Schema `2020-12` contract for `preflight_gltf_budget.py --json` |
 | [schemas/video-polish-report.schema.json](./schemas/video-polish-report.schema.json) | JSON Schema `2020-12` contract for `preflight_video_polish.py --json` |
+| [schemas/video-polish-action.schema.json](./schemas/video-polish-action.schema.json) | JSON Schema `2020-12` contract for `polish_surgical_media.py` action reports |
 | [references/tactile_tokens_and_surfaces.md](./references/tactile_tokens_and_surfaces.md) | In-gamut `oklch()` color tokens, specular top-edge borders, OLED dither, WCAG 2.2 media queries, and 6-state tactile button CSS |
 | [references/kinetic_physics_and_springs.md](./references/kinetic_physics_and_springs.md) | Frame-rate independent `expDecay`, `MAX_FRAME_DT`-clamped sub-stepped spring integrators, analytical harmonic oscillators, and reconciler split |
 | [references/threejs_3d_asset_pipeline.md](./references/threejs_3d_asset_pipeline.md) | End-to-end 3D asset creation, Three.js materials/lighting/post-processing, procedural geometry, instancing, and render budget tiers |

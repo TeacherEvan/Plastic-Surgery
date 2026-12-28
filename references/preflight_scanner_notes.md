@@ -19,6 +19,9 @@ The `preflight_visual_lint.py` scanner is a regex-based static checker. It produ
 - **THREE_MISSING_RESIZE_HANDLER** on a fixed-size canvas (an offscreen render target, a thumbnail renderer) that legitimately never resizes.
 - **TRANSITION_ALL_HAZARD:** Replace `transition: all` with explicit compositor properties (`transform`, `opacity`, `border-color`).
 - **THREE_DEPRECATED_API / THREE_MISSING_OUTPUT_PASS / THREE_COMPOSER_8BIT_TARGET:** Upgrade `PCFSoftShadowMap` to `PCFShadowMap`, ensure `OutputPass` is last on `EffectComposer`, and use a `HalfFloatType` render target when `UnrealBloomPass` is active.
+- **WCAG_OUTLINE_NONE_WITHOUT_REPLACEMENT (HIGH):** Fires on `:focus` / `:focus-visible` / `:focus-within` rules that remove `outline` without declaring a replacement indicator (`box-shadow`, `border`, `outline-color`, or `background`). Keep a visible `:focus-visible` ring unless a separate higher-specificity rule supplies one.
+- **THREE_MISSING_ROOM_ENV_DISPOSE (LOW):** Fires when `pmrem.fromScene(new RoomEnvironment(), ...)` discards the temporary environment scene without disposing it. Bind `const roomEnv = new RoomEnvironment();` and call `roomEnv.dispose()` after baking.
+- **THREE_UNBOUNDED_CLOCK_DELTA (MEDIUM):** Fires when a `clock.getDelta()` call has no local `Math.min`/`clamp` guard on the same line, an enclosing call, or the next three lines for the assigned variable. Clamp to `<= 0.1` seconds so backgrounded tabs do not teleport cameras or springs.
 
 ## Video & `surgical-media` Polish Triage (`preflight_video_polish.py`)
 

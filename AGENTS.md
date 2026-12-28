@@ -34,7 +34,7 @@ check-jsonschema --check-metaschema schemas/*.json
 | `SKILL.md`, `README.md`, `LICENSE`, `AGENTS.md` | Yes | Canonical manifest & docs |
 | `references/`, `schemas/` | Yes | Progressive-disclosure docs & JSON Schema `2020-12` contracts |
 | `scripts/preflight_visual_lint.py`, `scripts/preflight_gltf_budget.py`, `scripts/preflight_video_polish.py`, `scripts/polish_surgical_media.py` | Yes | Runtime skill scanners & polishers executed during Phase 1–4 |
-| `scripts/conform.py`, `scripts/sync-skill.sh` | No (Repo-only) | Governance & distribution helpers |
+| `scripts/conform.py`, `scripts/run-ci-locally.py`, `scripts/sync-skill.sh` | No (Repo-only) | Governance, local CI, & distribution helpers |
 | `tests/`, `.github/`, `__pycache__/`, `.*_cache/` | No (Repo-only) | CI, tests, and local caches |
 
 ## Source-of-Truth Invariant

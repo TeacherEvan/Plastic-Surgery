@@ -28,7 +28,7 @@ Plastic Surgery enhances `surgical-media` videos across two non-destructive mode
    python3 scripts/preflight_visual_lint.py path/to/threejs_dir --fail-on high
    python3 scripts/preflight_gltf_budget.py path/to/asset.glb --tier medium --fail-on high
    ```
-3. **Polish & Validate** (non-destructive, SHA-256 immutable proof):
+2. **Polish & Validate** (non-destructive, SHA-256 immutable proof):
    ```bash
    python3 scripts/polish_surgical_media.py storyboard \
      --in path/to/storyboard.json --out path/to/storyboard.polished.json \
@@ -53,6 +53,7 @@ Plastic Surgery enhances `surgical-media` videos across two non-destructive mode
 ffmpeg -y -i input.mp4 \
   -vf "fps=30,format=yuv420p,scale=1920:1080:flags=lanczos" \
   -c:v libx264 -preset slow -crf 18 -profile:v high -level 4.2 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
   -c:a aac -b:a 192k -ar 48000 -ac 2 \
   -movflags +faststart \
@@ -65,6 +66,7 @@ ffmpeg -y -i input.mp4 \
 ffmpeg -y -i input.mp4 \
   -vf "eq=contrast=1.05:brightness=0.02:saturation=1.08,vignette=PI/6,noise=alls=3:allf=t+u,fps=30,format=yuv420p" \
   -c:v libx264 -preset slow -crf 18 -profile:v high -level 4.2 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
   -c:a copy -movflags +faststart \
   graded.mp4
@@ -77,6 +79,7 @@ ffmpeg -y -i input.mp4 \
 ffmpeg -y -i input.mp4 \
   -vf "subtitles=captions.srt:force_style='FontSize=28,PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=2,Shadow=1,MarginV=80,Alignment=2',fps=30,format=yuv420p" \
   -c:v libx264 -preset slow -crf 18 -profile:v high -level 4.2 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
   -c:a copy -movflags +faststart \
   captioned.mp4
@@ -124,6 +127,7 @@ ffmpeg -y \
   " \
   -map "[vout]" -map "[acat]" \
   -c:v libx264 -preset slow -crf 18 -profile:v high -level 4.2 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
   -c:a aac -b:a 192k -ar 48000 -ac 2 \
   -movflags +faststart \
@@ -142,6 +146,7 @@ ffmpeg -y -i input_16x9.mp4 \
   " \
   -map "[vout]" -map 0:a \
   -c:v libx264 -preset slow -crf 18 -profile:v high -level 4.2 \
+  -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 \
   -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv \
   -c:a copy -movflags +faststart \
   shorts_9x16.mp4

@@ -5,6 +5,7 @@
 # Deploys the runtime skill directory:
 #   (SKILL.md, README.md, LICENSE, AGENTS.md,
 #    scripts/preflight_visual_lint.py, scripts/preflight_gltf_budget.py,
+#    scripts/preflight_video_polish.py, scripts/polish_surgical_media.py,
 #    references/*.md, schemas/*.json)
 # into ~/.hermes/skills/plastic-surgery/ on Linux, macOS, WSL, or Termux PRoot.
 #

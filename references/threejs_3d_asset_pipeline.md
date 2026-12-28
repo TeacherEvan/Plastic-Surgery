@@ -536,7 +536,9 @@ pmrem.compileEquirectangularShader();
 const hdr = pmrem.fromEquirectangular(hdrTexture).texture;
 
 // Option B — zero-asset studio rig (procedural room, shipped with three):
-const room = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const roomEnv = new RoomEnvironment();
+const room = pmrem.fromScene(roomEnv, 0.04).texture;
+roomEnv.dispose();
 
 scene.environment = room;             // lights PBR surfaces
 scene.environmentIntensity = 1.0;      // r163+
@@ -545,8 +547,9 @@ scene.backgroundBlurriness = 0.6;      // r158+ — blurred backdrop, no visible
 scene.backgroundIntensity = 0.4;       // keep the backdrop subordinate to the subject
 ```
 
-> **Always dispose the PMREM generator** (`pmrem.dispose()`) after generating environments,
-> and dispose the source HDR texture. PMREM render targets are GPU memory.
+> **Always dispose the PMREM generator** (`pmrem.dispose()`) and any `RoomEnvironment`
+> (`roomEnv.dispose()`) after generating environments, and dispose the source HDR texture.
+> PMREM render targets are GPU memory.
 
 ---
 
@@ -1036,6 +1039,8 @@ rather than a flat regex.
 | `THREE_DEPRECATED_API` | MEDIUM | Uses `PCFSoftShadowMap` (removed r186), `useLegacyLights` (r165), or `CubeUVReflectionMapping` (r187) | Upgrade to `PCFShadowMap` + `shadow.radius`, physical lights, or `PMREMGenerator` |
 | `THREE_MISSING_OUTPUT_PASS` | MEDIUM | `EffectComposer` configured without `OutputPass` | Append `OutputPass` as the final pass |
 | `THREE_COMPOSER_8BIT_TARGET` | LOW | `UnrealBloomPass` with single-arg `EffectComposer(renderer)` | Pass `WebGLRenderTarget` with `THREE.HalfFloatType` |
+| `THREE_MISSING_ROOM_ENV_DISPOSE` | LOW | Anonymous `new RoomEnvironment()` passed directly to `pmrem.fromScene()` | Bind `roomEnv` and call `roomEnv.dispose()` after baking |
+| `THREE_UNBOUNDED_CLOCK_DELTA` | MEDIUM | `clock.getDelta()` used without a local `Math.min` / `clamp` guard | Clamp delta time: `const dt = Math.min(clock.getDelta(), 0.1)` |
 
 Note: `.mjs`, `.cjs`, and inline `<script>` blocks in `.html`/`.vue`/`.svelte` are scanned automatically.
 
@@ -1093,6 +1098,7 @@ python3 scripts/preflight_gltf_budget.py asset.glb --tier medium --fail-on high
 | `GLTF_DRAW_CALL_BUDGET_EXCEEDED` | HIGH | Primitive count (≈ draw calls) above the tier ceiling |
 | `GLTF_TEXTURE_VRAM_EXCEEDED` | HIGH | Estimated GPU texture footprint above the tier ceiling |
 | `GLTF_NEGATIVE_SCALE_NODE` | HIGH | A node with negative scale — normals and tangents flip, the asset renders inside-out |
+| `GLTF_UNSAFE_EXTERNAL_URI` | HIGH | External buffer/image URI contains a null byte or escapes the asset directory | Keep all external URIs relative and contained inside the asset directory |
 | `GLTF_TEXTURE_TOO_LARGE` | MEDIUM | A texture larger than the tier's max dimension |
 | `GLTF_MATERIAL_SLOT_EXPLOSION` | MEDIUM | More material slots than the tier allows (each is a draw call + shader variant) |
 | `GLTF_UNCOMPRESSED_GEOMETRY` | MEDIUM | No Draco/meshopt compression |
