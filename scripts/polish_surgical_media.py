@@ -36,13 +36,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from preflight_video_polish import (
-    ANIMATED_ELEMENTS,
     PRESET_PALETTES,
     SAFE_ZONE_TEXT_ELEMENTS,
     audit_storyboard,
     audit_video,
     classify_format,
     safe_rect_for,
+    scene_has_motion,
     wcag_contrast_ratio,
 )
 
@@ -368,27 +368,28 @@ def _upgrade_style_and_palette(
     return pal
 
 
-def _scene_has_2d_motion(scene: dict[str, Any]) -> bool:
-    cam = scene.get("camera")
-    if isinstance(cam, dict):
-        if (
-            cam.get("mode") == "orbit"
-            or float(cam.get("shake_amplitude_px", 0) or 0) > 0
-        ):
-            return True
-        if float(cam.get("zoom_start", 1.0) or 1.0) != float(
-            cam.get("zoom_end", 1.0) or 1.0
-        ):
-            return True
-    for el in scene.get("elements") or []:
-        if not isinstance(el, dict):
+def _vary_single_easing(
+    scenes: list[dict[str, Any]], changes: list[dict[str, str]]
+) -> None:
+    varied = False
+    for idx, scene in enumerate(scenes):
+        cam = scene.get("camera")
+        if not isinstance(cam, dict) or idx % 2 == 0:
             continue
-        et = str(el.get("type", ""))
-        if et in ANIMATED_ELEMENTS or (et == "svg" and el.get("reveal")):
-            return True
-        if et == "image" and float(el.get("kb_zoom", 1.0) or 1.0) > 1.001:
-            return True
-    return False
+        for key in ("easing", "orbit_easing"):
+            if isinstance(cam.get(key), str):
+                cand = EASING_CYCLE[idx % len(EASING_CYCLE)]
+                if cand == cam[key]:
+                    cand = EASING_CYCLE[(idx + 1) % len(EASING_CYCLE)]
+                cam[key] = cand
+                varied = True
+    if varied:
+        _record(
+            changes,
+            "scenes[].camera.easing",
+            "vary_easing",
+            "Varied monotonous single-easing camera moves.",
+        )
 
 
 def _upgrade_easings_and_motion(
@@ -409,22 +410,22 @@ def _upgrade_easings_and_motion(
                         "replace_linear",
                         f"linear -> {repl}.",
                     )
-            if isinstance(cam.get("easing"), str):
-                used_eases.append(str(cam["easing"]))
+                if isinstance(cam.get(key), str):
+                    used_eases.append(str(cam[key]))
 
         dur = float(scene.get("duration_sec", 0) or 0)
         if (
             "scene_spec" not in scene
             and not scene.get("silent_beat")
             and dur >= 2.0
-            and not _scene_has_2d_motion(scene)
+            and not scene_has_motion(scene)
         ):
-            scene["camera"] = {
-                "zoom_start": 1.0,
-                "zoom_end": 1.045,
-                "easing": EASING_CYCLE[idx % len(EASING_CYCLE)],
-            }
-            used_eases.append(str(scene["camera"]["easing"]))
+            target_cam = cam if isinstance(cam, dict) else {}
+            target_cam["zoom_start"] = 1.0
+            target_cam["zoom_end"] = 1.045
+            target_cam.setdefault("easing", EASING_CYCLE[idx % len(EASING_CYCLE)])
+            scene["camera"] = target_cam
+            used_eases.append(str(target_cam["easing"]))
             _record(
                 changes,
                 f"scenes[{sid}].camera",
@@ -433,17 +434,7 @@ def _upgrade_easings_and_motion(
             )
 
     if len(used_eases) >= 4 and len(set(used_eases)) == 1:
-        for idx, scene in enumerate(scenes):
-            cam = scene.get("camera")
-            if isinstance(cam, dict) and "easing" in cam and idx % 2 == 1:
-                new_e = EASING_CYCLE[idx % len(EASING_CYCLE)]
-                cam["easing"] = new_e
-        _record(
-            changes,
-            "scenes[].camera.easing",
-            "vary_easing",
-            "Varied monotonous single-easing camera moves.",
-        )
+        _vary_single_easing(scenes, changes)
 
 
 def _upgrade_transitions(
@@ -497,6 +488,61 @@ def _clamp_val(val: float, lo: float, hi: float) -> float:
     return round(max(lo, min(hi, val)), 2)
 
 
+def _clamp_extra_coords(
+    el: dict[str, Any],
+    lo_x: float,
+    hi_x: float,
+    lo_y: float,
+    hi_y: float,
+    sid: str,
+    et: str,
+    changes: list[dict[str, str]],
+) -> None:
+    if isinstance(el.get("nodes"), list):
+        nodes_changed = False
+        for node in el["nodes"]:
+            if (
+                isinstance(node, dict)
+                and node.get("x") is not None
+                and node.get("y") is not None
+            ):
+                ox, oy = float(node["x"]), float(node["y"])
+                nx, ny = _clamp_val(ox, lo_x, hi_x), _clamp_val(oy, lo_y, hi_y)
+                if nx != ox or ny != oy:
+                    node["x"], node["y"] = nx, ny
+                    nodes_changed = True
+        if nodes_changed:
+            _record(
+                changes,
+                f"scenes[{sid}].{et}.nodes",
+                "clamp_nodes",
+                "Clamped node coordinates inside bounds.",
+            )
+    reach_to = el.get("reach_to")
+    if isinstance(reach_to, list) and len(reach_to) >= 2:
+        ox, oy = float(reach_to[0]), float(reach_to[1])
+        nx, ny = _clamp_val(ox, lo_x, hi_x), _clamp_val(oy, lo_y, hi_y)
+        if nx != ox or ny != oy:
+            el["reach_to"] = [nx, ny, *reach_to[2:]]
+            _record(
+                changes,
+                f"scenes[{sid}].{et}.reach_to",
+                "clamp_reach_to",
+                f"({ox},{oy}) -> ({nx},{ny})",
+            )
+    if el.get("bar_top") is not None:
+        obt = float(el["bar_top"])
+        nbt = _clamp_val(obt, lo_y, hi_y)
+        if nbt != obt:
+            el["bar_top"] = nbt
+            _record(
+                changes,
+                f"scenes[{sid}].{et}.bar_top",
+                "clamp_bar_top",
+                f"{obt} -> {nbt}",
+            )
+
+
 def _clamp_element_coords(
     el: dict[str, Any],
     w: int,
@@ -537,8 +583,8 @@ def _clamp_element_coords(
     if isinstance(el.get("points"), list):
         new_pts = [
             [
-                _clamp_val(float(p[0]), 0.0, float(w)),
-                _clamp_val(float(p[1]), 0.0, float(h)),
+                _clamp_val(float(p[0]), lo_x, hi_x),
+                _clamp_val(float(p[1]), lo_y, hi_y),
             ]
             if isinstance(p, list) and len(p) >= 2
             else p
@@ -550,8 +596,9 @@ def _clamp_element_coords(
                 changes,
                 f"scenes[{sid}].{et}.points",
                 "clamp_points",
-                "Clamped polyline inside canvas.",
+                "Clamped polyline inside bounds.",
             )
+    _clamp_extra_coords(el, lo_x, hi_x, lo_y, hi_y, sid, et, changes)
     if et == "image" and el.get("attribution_y") is not None:
         ay = float(el["attribution_y"])
         nay = _clamp_val(ay, sy0, sy1)
@@ -614,7 +661,14 @@ def run_storyboard_polish(args: argparse.Namespace) -> int:
         print(f"error: no such storyboard: {args.input}", file=sys.stderr)
         return 2
 
-    raw_board = cast(dict[str, Any], json.loads(in_path.read_text(encoding="utf-8")))
+    try:
+        loaded = json.loads(in_path.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("storyboard JSON root must be an object")
+    except (ValueError, json.JSONDecodeError, OSError) as exc:
+        print(f"error: failed to load {args.input}: {exc}", file=sys.stderr)
+        return 2
+    raw_board = cast(dict[str, Any], loaded)
     before_sha = immutable_fingerprint(raw_board)
     before_audit = audit_storyboard(in_path, args.safe_mode, "auto")
     polished = copy.deepcopy(raw_board)
@@ -645,7 +699,9 @@ def run_storyboard_polish(args: argparse.Namespace) -> int:
         tf.write(json.dumps(polished, indent=2) + "\n")
         tmp_p = Path(tf.name)
     try:
-        after_audit = audit_storyboard(tmp_p, args.safe_mode, "auto")
+        after_audit = audit_storyboard(
+            tmp_p, args.safe_mode, "auto", base_dir=in_path.parent
+        )
     finally:
         tmp_p.unlink(missing_ok=True)
 
@@ -734,7 +790,14 @@ def _build_video_filter(
     if VIDEO_LOOKS.get(look):
         chain.append(VIDEO_LOOKS[look])
     if captions is not None:
-        esc = str(captions.resolve()).replace("\\", "\\\\").replace(":", "\\:")
+        esc = (
+            str(captions.resolve())
+            .replace("\\", "\\\\")
+            .replace(":", "\\:")
+            .replace("'", "\\'")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
+        )
         margin_v = 280 if target_fmt == "9:16" else 80
         chain.append(
             f"subtitles='{esc}':force_style='FontSize=28,PrimaryColour=&HFFFFFF,"
@@ -746,7 +809,13 @@ def _build_video_filter(
 
 
 def _generate_qc_frames(
-    in_path: Path, out_path: Path, qc_dir: Path, duration: float
+    in_path: Path,
+    out_path: Path,
+    qc_dir: Path,
+    duration: float,
+    target_fmt: str = "custom",
+    out_w: int = 0,
+    out_h: int = 0,
 ) -> list[str]:
     qc_dir.mkdir(parents=True, exist_ok=True)
     written: list[str] = []
@@ -755,6 +824,23 @@ def _generate_qc_frames(
         ("midpoint", duration * 0.5),
         ("outro", max(0.0, duration - 0.5)),
     ]
+    hstack_filter = (
+        f"[0:v]scale=-2:{out_h}[l];[l][1:v]hstack=inputs=2"
+        if out_h > 0
+        else "[0:v][1:v]hstack=inputs=2"
+    )
+    if out_w > 0 and out_h > 0:
+        ox0, oy0, ox1, oy1 = safe_rect_for(target_fmt, "organic", out_w, out_h)
+        sx0, sy0, sx1, sy1 = safe_rect_for(target_fmt, "strict", out_w, out_h)
+        safezone_vf = (
+            f"drawbox=x={round(ox0)}:y={round(oy0)}:w={round(ox1 - ox0)}:h={round(oy1 - oy0)}:color=0xFFB400@0.45:t=2,"
+            f"drawbox=x={round(sx0)}:y={round(sy0)}:w={round(sx1 - sx0)}:h={round(sy1 - sy0)}:color=0xFF3030@0.55:t=2"
+        )
+    else:
+        safezone_vf = (
+            "drawbox=x=iw*0.05:y=ih*0.05:w=iw*0.90:h=ih*0.90:color=0xFFB400@0.45:t=2,"
+            "drawbox=x=iw*0.10:y=ih*0.10:w=iw*0.80:h=ih*0.80:color=0xFF3030@0.55:t=2"
+        )
     for label, ts in times:
         cmp_png = qc_dir / f"{label}_compare.png"
         subprocess.run(
@@ -770,7 +856,7 @@ def _generate_qc_frames(
                 "-i",
                 str(out_path),
                 "-filter_complex",
-                "[0:v][1:v]hstack=inputs=2",
+                hstack_filter,
                 "-frames:v",
                 "1",
                 str(cmp_png),
@@ -792,8 +878,7 @@ def _generate_qc_frames(
                 "-i",
                 str(out_path),
                 "-vf",
-                "drawbox=x=iw*0.05:y=ih*0.05:w=iw*0.90:h=ih*0.90:color=0xFFB400@0.45:t=2,"
-                "drawbox=x=iw*0.10:y=ih*0.10:w=iw*0.80:h=ih*0.80:color=0xFF3030@0.55:t=2",
+                safezone_vf,
                 "-frames:v",
                 "1",
                 str(sz_png),
@@ -808,7 +893,31 @@ def _generate_qc_frames(
     return written
 
 
-def run_video_polish(args: argparse.Namespace) -> int:
+def _encode_video_atomic(cmd: list[str], out_path: Path) -> bool:
+    """Write FFmpeg output to a sibling temp file and atomically replace out_path."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = out_path.with_name(f".{out_path.stem}.tmp{out_path.suffix}")
+    exec_cmd = [*cmd[:-1], str(tmp_out)]
+    try:
+        subprocess.run(
+            exec_cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=True,
+        )
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
+        tmp_out.unlink(missing_ok=True)
+        print(f"error: ffmpeg encode failed: {exc}", file=sys.stderr)
+        return False
+    tmp_out.replace(out_path)
+    return True
+
+
+def _validate_video_args(
+    args: argparse.Namespace,
+) -> tuple[Path, Path, Path | None, Path | None] | None:
     in_path = Path(args.input).resolve()
     out_path = Path(args.out).resolve()
     if in_path == out_path:
@@ -816,16 +925,29 @@ def run_video_polish(args: argparse.Namespace) -> int:
             "error: --in and --out must be distinct paths (non-destructive policy).",
             file=sys.stderr,
         )
-        return 2
+        return None
     if not in_path.is_file():
         print(f"error: no such video: {args.input}", file=sys.stderr)
-        return 2
+        return None
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         print("error: ffmpeg and ffprobe are required on PATH.", file=sys.stderr)
-        return 2
-
+        return None
     sb_path = Path(args.storyboard).resolve() if args.storyboard else None
+    if sb_path is not None and not sb_path.is_file():
+        print(f"error: no such storyboard: {args.storyboard}", file=sys.stderr)
+        return None
     cap_path = Path(args.captions).resolve() if args.captions else None
+    if cap_path is not None and not cap_path.is_file():
+        print(f"error: no such captions file: {args.captions}", file=sys.stderr)
+        return None
+    return in_path, out_path, sb_path, cap_path
+
+
+def run_video_polish(args: argparse.Namespace) -> int:
+    validated = _validate_video_args(args)
+    if validated is None:
+        return 2
+    in_path, out_path, sb_path, cap_path = validated
     before_audit = audit_video(in_path, sb_path, args.safe_mode, "auto", False, False)
     m = before_audit["metrics"]
     target_fmt = args.format if args.format != "auto" else before_audit["format"]
@@ -836,11 +958,13 @@ def run_video_polish(args: argparse.Namespace) -> int:
     fc = _build_video_filter(
         args.look, target_fmt, str(before_audit["format"]), fps, cap_path
     )
-    af = (
-        _loudnorm_pass1(in_path)
-        if (args.loudnorm and not args.dry_run and m.get("audio_codec"))
-        else None
-    )
+    af: str | None = None
+    if args.loudnorm and m.get("audio_codec"):
+        af = (
+            "loudnorm=I=-14:TP=-1.5:LRA=11"
+            if args.dry_run
+            else _loudnorm_pass1(in_path)
+        )
     cmd: list[str] = [
         "ffmpeg",
         "-y",
@@ -894,25 +1018,22 @@ def run_video_polish(args: argparse.Namespace) -> int:
     qc_frames: list[str] = []
     after_score: int | None = None
     if not args.dry_run:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=True,
-        )
+        if not _encode_video_atomic(cmd, out_path):
+            return 1
         after_audit = audit_video(
             out_path, sb_path, args.safe_mode, "auto", bool(args.loudnorm), False
         )
         after_score = int(after_audit["video_health_score"])
         if args.qc_frames:
+            am = after_audit["metrics"]
             qc_frames = _generate_qc_frames(
                 in_path,
                 out_path,
                 Path(args.qc_frames).resolve(),
                 float(m.get("duration_sec") or 1.0),
+                str(after_audit["format"]),
+                int(am.get("width") or 0),
+                int(am.get("height") or 0),
             )
 
     report = {

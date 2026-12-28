@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import jsonschema
 
@@ -18,7 +19,11 @@ POLISHER = ROOT / "scripts" / "polish_surgical_media.py"
 ACTION_SCHEMA = ROOT / "schemas" / "video-polish-action.schema.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
-from polish_surgical_media import immutable_fingerprint, repair_contrast_hex  # noqa: E402
+from polish_surgical_media import (  # noqa: E402
+    _encode_video_atomic,
+    immutable_fingerprint,
+    repair_contrast_hex,
+)
 from preflight_video_polish import wcag_contrast_ratio  # noqa: E402
 
 
@@ -184,6 +189,209 @@ class PolishSurgicalMediaTests(unittest.TestCase):
             self.assertEqual(len(report["qc_frames"]), 6)
             for png in report["qc_frames"]:
                 self.assertTrue(Path(png).is_file())
+
+    def test_mode_a_preserves_camera_pan_base_dir_varies_easing_and_clamps_extras(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            local_mjs = Path(td) / "bad.mjs"
+            local_mjs.write_text(
+                "renderer.shadowMap.type = THREE.PCFSoftShadowMap;", encoding="utf-8"
+            )
+            board: dict[str, Any] = {
+                "meta": {"title": "Extra", "seed": 7},
+                "format": {"width": 1080, "height": 1920, "fps": 30},
+                "style": {"preset": "tech_blueprint"},
+                "scenes": [
+                    {
+                        "scene_id": f"s{i}",
+                        "duration_sec": 2.5,
+                        "camera": {
+                            "zoom_start": 1.0,
+                            "zoom_end": 1.0,
+                            "pan_x": 0.45,
+                            "pan_y": 0.55,
+                            "easing": "ease_in_out_cubic",
+                        },
+                        "elements": [
+                            {
+                                "type": "system_architecture",
+                                "nodes": [{"x": 1500, "y": -50}],
+                                "reach_to": [1200, 2000],
+                                "bar_top": -20,
+                            }
+                        ]
+                        if i == 0
+                        else [],
+                    }
+                    for i in range(4)
+                ],
+            }
+            board["scenes"].append(
+                {
+                    "scene_id": "s3d",
+                    "duration_sec": 2.0,
+                    "backend": "threejs_3d",
+                    "scene_spec": {"params": {"threejs_script": "bad.mjs"}},
+                }
+            )
+            inp = Path(td) / "in.json"
+            out = Path(td) / "out.json"
+            rep = Path(td) / "rep.json"
+            inp.write_text(json.dumps(board), encoding="utf-8")
+            r = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(POLISHER),
+                    "storyboard",
+                    "--in",
+                    str(inp),
+                    "--out",
+                    str(out),
+                    "--report",
+                    str(rep),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            polished = json.loads(out.read_text(encoding="utf-8"))
+            report = json.loads(rep.read_text(encoding="utf-8"))
+            # pan_x / pan_y preserved
+            self.assertEqual(polished["scenes"][0]["camera"]["pan_x"], 0.45)
+            self.assertEqual(polished["scenes"][0]["camera"]["pan_y"], 0.55)
+            # Single easing varied across the 4 cameras
+            eases = {polished["scenes"][i]["camera"]["easing"] for i in range(4)}
+            self.assertGreater(len(eases), 1)
+            # Extra coordinates clamped inside 1080x1920
+            el = polished["scenes"][0]["elements"][0]
+            self.assertEqual(el["nodes"][0], {"x": 1080.0, "y": 0.0})
+            self.assertEqual(el["reach_to"], [1080.0, 1920.0])
+            self.assertEqual(el["bar_top"], 0.0)
+            # Relative threejs_script defect still seen during after_audit
+            self.assertLess(report["after_score"], 100)
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg/ffprobe required for Mode B cross-aspect & dry-run tests",
+    )
+    def test_mode_b_cross_aspect_qc_frames_missing_captions_and_dry_run_loudnorm(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src16x9.mp4"
+            out = Path(td) / "out9x16.mp4"
+            qc_dir = Path(td) / "qc"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=320x180:rate=30:duration=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:sample_rate=48000:duration=1",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-ar",
+                    "48000",
+                    str(src),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            r_cap = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(POLISHER),
+                    "video",
+                    "--in",
+                    str(src),
+                    "--out",
+                    str(out),
+                    "--captions",
+                    str(Path(td) / "missing.srt"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_cap.returncode, 2)
+
+            r_dry = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(POLISHER),
+                    "video",
+                    "--in",
+                    str(src),
+                    "--out",
+                    str(out),
+                    "--dry-run",
+                    "--loudnorm",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_dry.returncode, 0, r_dry.stderr)
+            dry_report = json.loads(r_dry.stdout)
+            self.assertIn("loudnorm=", dry_report["commands"][0])
+
+            r_qc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(POLISHER),
+                    "video",
+                    "--in",
+                    str(src),
+                    "--out",
+                    str(out),
+                    "--format",
+                    "9:16",
+                    "--qc-frames",
+                    str(qc_dir),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_qc.returncode, 0, r_qc.stdout + r_qc.stderr)
+            qc_report = json.loads(r_qc.stdout)
+            self.assertEqual(len(qc_report["qc_frames"]), 6)
+            for png in qc_report["qc_frames"]:
+                self.assertTrue(Path(png).is_file())
+
+    def test_encode_video_atomic_cleans_up_temp_on_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "final.mp4"
+            tmp = out.with_name(f".{out.stem}.tmp{out.suffix}")
+
+            def _fake_timeout(
+                cmd: list[str], **_kwargs: Any
+            ) -> subprocess.CompletedProcess[str]:
+                Path(cmd[-1]).write_bytes(b"partial")
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=300)
+
+            with patch(
+                "polish_surgical_media.subprocess.run", side_effect=_fake_timeout
+            ):
+                ok = _encode_video_atomic(["ffmpeg", "-i", "in.mp4", str(out)], out)
+            self.assertFalse(ok)
+            self.assertFalse(out.exists())
+            self.assertFalse(tmp.exists())
 
 
 if __name__ == "__main__":

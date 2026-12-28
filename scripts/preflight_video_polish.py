@@ -300,7 +300,7 @@ def _resolve_board_palette_and_grade(
     }
 
 
-def _scene_has_motion(scene: dict[str, Any]) -> bool:
+def scene_has_motion(scene: dict[str, Any]) -> bool:
     cam = scene.get("camera")
     if isinstance(cam, dict):
         mode = str(cam.get("mode", "zoom"))
@@ -327,6 +327,9 @@ def _scene_has_motion(scene: dict[str, Any]) -> bool:
         ):
             return True
     return False
+
+
+_scene_has_motion = scene_has_motion
 
 
 def _check_scene_motion_and_cuts(
@@ -376,7 +379,7 @@ def _check_scene_motion_and_cuts(
             "scene_spec" not in scene
             and not scene.get("silent_beat")
             and dur >= 2.0
-            and not _scene_has_motion(scene)
+            and not scene_has_motion(scene)
         ):
             defects.append(
                 _defect(
@@ -576,6 +579,18 @@ def _audit_3d_param_path(
     name: str,
     defects: list[dict[str, Any]],
 ) -> None:
+    if "\x00" in raw:
+        defects.append(
+            _defect(
+                name,
+                0,
+                "STORYBOARD_UNSAFE_ASSET_PATH",
+                "HIGH",
+                f"Scene '{sid}' {key} contains null byte: {raw!r}.",
+                "Keep referenced 3D scripts and assets inside the storyboard directory.",
+            )
+        )
+        return
     candidate = (base_dir / raw).resolve()
     if not candidate.is_relative_to(base_dir):
         defects.append(
@@ -627,17 +642,25 @@ def _audit_3d_param_path(
                             str(d["fix"]),
                         )
                     )
-        except (ValueError, json.JSONDecodeError, OSError):
-            pass
+        except (ValueError, json.JSONDecodeError, OSError) as exc:
+            defects.append(
+                _defect(
+                    name,
+                    0,
+                    "STORYBOARD_GLTF_BUDGET_DEFECT",
+                    "HIGH",
+                    f"Referenced 3D asset '{raw}' could not be parsed: {exc}",
+                    "Repair or re-export a valid glTF 2.0 / GLB asset.",
+                )
+            )
 
 
 def _check_scene_3d_references(
-    board_path: Path,
+    base_dir: Path,
     scenes: list[dict[str, Any]],
     name: str,
     defects: list[dict[str, Any]],
 ) -> tuple[int, int]:
-    base_dir = board_path.resolve().parent
     threejs_scenes = 0
     external_glb = 0
     for idx, scene in enumerate(scenes):
@@ -659,10 +682,16 @@ def _check_scene_3d_references(
 
 
 def audit_storyboard(
-    board_path: Path, safe_mode: str, forced_format: str
+    board_path: Path,
+    safe_mode: str,
+    forced_format: str,
+    base_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Audit a surgical-media storyboard JSON file without mutating it."""
-    board = cast(dict[str, Any], json.loads(board_path.read_text(encoding="utf-8")))
+    loaded = json.loads(board_path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError("storyboard JSON root must be an object")
+    board = cast(dict[str, Any], loaded)
     name = board_path.name
     defects: list[dict[str, Any]] = []
 
@@ -691,7 +720,7 @@ def audit_storyboard(
     )
     _check_element_contrast(scenes, resolved_pal, name, defects)
     threejs_scenes, external_glb = _check_scene_3d_references(
-        board_path, scenes, name, defects
+        base_dir or board_path.resolve().parent, scenes, name, defects
     )
 
     metrics: dict[str, Any] = {
@@ -981,7 +1010,7 @@ def _check_video_streams(
                 "VIDEO_MISSING_BT709_TAGS",
                 "MEDIUM",
                 f"Missing explicit BT.709 tags (space={c_space}, primaries={c_prim}, transfer={c_trc}).",
-                "Pass -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv.",
+                "Pass -x264-params colorprim=bt709:transfer=bt709:colormatrix=bt709 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv.",
             )
         )
 
@@ -1127,9 +1156,10 @@ def audit_video(
 
     drift_ms: float | None = None
     if storyboard_path is not None:
-        board = cast(
-            dict[str, Any], json.loads(storyboard_path.read_text(encoding="utf-8"))
-        )
+        loaded_board = json.loads(storyboard_path.read_text(encoding="utf-8"))
+        if not isinstance(loaded_board, dict):
+            raise ValueError("storyboard JSON root must be an object")
+        board = cast(dict[str, Any], loaded_board)
         bfmt = board.get("format") or {}
         bw, bh = int(bfmt.get("width", 0) or 0), int(bfmt.get("height", 0) or 0)
         bfps = float(bfmt.get("fps", 0) or 0)

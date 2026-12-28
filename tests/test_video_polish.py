@@ -132,6 +132,40 @@ class StoryboardPolishTests(unittest.TestCase):
             self.assertIn("STORYBOARD_UNSAFE_ASSET_PATH", codes)
             self.assertIn("STORYBOARD_THREEJS_SCRIPT_DEFECT", codes)
 
+    def test_corrupt_glb_and_null_byte_asset_path_are_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            corrupt_glb = Path(td) / "broken.glb"
+            corrupt_glb.write_bytes(b"not a valid glb container")
+            board = _clean_board()
+            board["scenes"] = [
+                {
+                    "scene_id": "s1",
+                    "archetype": "mixed",
+                    "backend": "threejs_3d",
+                    "duration_sec": 2.0,
+                    "scene_spec": {
+                        "category": "network_topology_3d",
+                        "params": {"asset_path": "broken.glb"},
+                    },
+                },
+                {
+                    "scene_id": "s2",
+                    "archetype": "mixed",
+                    "backend": "threejs_3d",
+                    "duration_sec": 2.0,
+                    "scene_spec": {
+                        "category": "network_topology_3d",
+                        "params": {"asset_path": "evil\x00.glb"},
+                    },
+                },
+            ]
+            p = Path(td) / "board.json"
+            p.write_text(json.dumps(board), encoding="utf-8")
+            defects = audit_storyboard(p, "strict", "auto")["defects"]
+            by_code = {d["code"]: d["severity"] for d in defects}
+            self.assertEqual(by_code.get("STORYBOARD_GLTF_BUDGET_DEFECT"), "HIGH")
+            self.assertEqual(by_code.get("STORYBOARD_UNSAFE_ASSET_PATH"), "HIGH")
+
 
 class Mp4FaststartAndCliTests(unittest.TestCase):
     def test_faststart_atom_walker(self) -> None:
@@ -171,6 +205,8 @@ class Mp4FaststartAndCliTests(unittest.TestCase):
                     "libx264",
                     "-pix_fmt",
                     "yuv420p",
+                    "-x264-params",
+                    "colorprim=bt709:transfer=bt709:colormatrix=bt709",
                     "-colorspace",
                     "bt709",
                     "-color_primaries",
@@ -196,7 +232,7 @@ class Mp4FaststartAndCliTests(unittest.TestCase):
                     str(good_mp4),
                     "--json",
                     "--fail-on",
-                    "high",
+                    "low",
                 ],
                 capture_output=True,
                 text=True,
@@ -204,6 +240,8 @@ class Mp4FaststartAndCliTests(unittest.TestCase):
             )
             self.assertEqual(r_good.returncode, 0, r_good.stdout + r_good.stderr)
             payload = json.loads(r_good.stdout)
+            self.assertEqual(payload["defects_count"], 0)
+            self.assertEqual(payload["video_health_score"], 100)
             schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
             jsonschema.validate(instance=payload, schema=schema)
 
