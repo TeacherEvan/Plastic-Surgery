@@ -239,7 +239,7 @@ def probe_image(data: bytes) -> tuple[tuple[int, int] | None, str]:
         (webp_size, "webp"),
     ):
         size = probe(data)
-        if size:
+        if size and size[0] > 0 and size[1] > 0:
             return size, name
     return None, "unknown"
 
@@ -309,7 +309,16 @@ class AssetAuditor:
             )
             return b""
         if candidate.is_file():
-            return candidate.read_bytes()
+            try:
+                return candidate.read_bytes()
+            except OSError as exc:
+                self._add(
+                    "GLTF_UNREADABLE_EXTERNAL_URI",
+                    "MEDIUM",
+                    f"Could not read external URI {uri!r}: {exc}",
+                    "Fix file permissions or re-embed the resource in the GLB.",
+                )
+                return b""
         return b""
 
     def _audit_geometry(self, gltf: dict[str, Any]) -> tuple[int, int, int, int, int]:
@@ -333,9 +342,11 @@ class AssetAuditor:
                 mode = int(prim.get("mode", 4))
                 idx = prim.get("indices")
                 pos = prim.get("attributes", {}).get("POSITION")
-                count = self._accessor_count(gltf, idx)
-                if count == 0:
-                    count = self._accessor_count(gltf, pos)
+                count = (
+                    self._accessor_count(gltf, idx)
+                    if idx is not None
+                    else self._accessor_count(gltf, pos)
+                )
                 if mode in TRIANGLE_MODES:
                     triangles += count // 3
                 elif mode in STRIP_MODES:
@@ -494,7 +505,7 @@ class AssetAuditor:
                 "GLTF_UNCOMPRESSED_TEXTURES",
                 "MEDIUM",
                 f"{image_count} textures ship as PNG/JPEG — no KTX2 or WebP compression.",
-                "Encode to KTX2 (UASTC or ETC1S); the decoded VRAM cost is unchanged but the payload collapses.",
+                "Encode to KTX2 (UASTC or ETC1S) to cut both payload and GPU VRAM (~4x vs RGBA8), or WebP to shrink download size.",
             )
         nodes = gltf.get("nodes", [])
         lod_hint = "MSFT_lod" in used or any(
@@ -784,7 +795,7 @@ def main() -> int:
 
     try:
         gltf, binary = load_asset(args.asset)
-    except (ValueError, json.JSONDecodeError) as exc:
+    except (ValueError, json.JSONDecodeError, OSError) as exc:
         print(f"error: could not parse {args.asset}: {exc}", file=sys.stderr)
         return 2
 

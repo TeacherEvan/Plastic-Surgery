@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -617,6 +618,56 @@ class CliGate(unittest.TestCase):
             "low",
         )
         self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+
+    def test_zero_dimension_images_yield_none_and_match_schema(self) -> None:
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        bad_png = make_png(0, 0)
+        bad_ktx = make_ktx2(0, 64)
+        gltf = base_gltf(10)
+        gltf["images"] = [
+            {"mimeType": "image/png", "bufferView": 0},
+            {"mimeType": "image/ktx2", "bufferView": 1},
+        ]
+        gltf["bufferViews"] = [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(bad_png)},
+            {"buffer": 0, "byteOffset": len(bad_png), "byteLength": len(bad_ktx)},
+        ]
+        gltf["buffers"] = [{"byteLength": len(bad_png) + len(bad_ktx)}]
+        r = self._run(make_glb(gltf, bad_png + bad_ktx), "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        report = json.loads(r.stdout)
+        for row in report["asset"]["textures_detail"]:
+            self.assertIsNone(row["width"])
+            self.assertIsNone(row["height"])
+        jsonschema.validate(instance=report, schema=schema)
+
+    def test_empty_indexed_primitive_does_not_fallback_to_position(self) -> None:
+        gltf = base_gltf(10)
+        gltf["accessors"][2]["count"] = 0
+        stats, _, _ = audit_glb(gltf)
+        self.assertEqual(stats["triangles"], 0)
+        self.assertEqual(stats["vertices"], 30)
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root can read anything",
+    )
+    def test_unreadable_asset_exits_two(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "secret.glb"
+            path.write_bytes(make_glb(base_gltf(10)))
+            path.chmod(0o000)
+            try:
+                r = subprocess.run(
+                    [sys.executable, "-B", str(AUDITOR), str(path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            finally:
+                path.chmod(0o644)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("error:", r.stderr.lower())
 
 
 if __name__ == "__main__":
