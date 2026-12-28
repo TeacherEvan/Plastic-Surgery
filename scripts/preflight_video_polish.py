@@ -720,7 +720,10 @@ def audit_storyboard(
     )
     _check_element_contrast(scenes, resolved_pal, name, defects)
     threejs_scenes, external_glb = _check_scene_3d_references(
-        base_dir or board_path.resolve().parent, scenes, name, defects
+        base_dir.resolve() if base_dir is not None else board_path.resolve().parent,
+        scenes,
+        name,
+        defects,
     )
 
     metrics: dict[str, Any] = {

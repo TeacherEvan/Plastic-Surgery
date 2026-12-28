@@ -1098,7 +1098,8 @@ python3 scripts/preflight_gltf_budget.py asset.glb --tier medium --fail-on high
 | `GLTF_DRAW_CALL_BUDGET_EXCEEDED` | HIGH | Primitive count (≈ draw calls) above the tier ceiling |
 | `GLTF_TEXTURE_VRAM_EXCEEDED` | HIGH | Estimated GPU texture footprint above the tier ceiling |
 | `GLTF_NEGATIVE_SCALE_NODE` | HIGH | A node with negative scale — normals and tangents flip, the asset renders inside-out |
-| `GLTF_UNSAFE_EXTERNAL_URI` | HIGH | External buffer/image URI contains a null byte or escapes the asset directory | Keep all external URIs relative and contained inside the asset directory |
+| `GLTF_UNSAFE_EXTERNAL_URI` | HIGH | External buffer/image URI contains a null byte or escapes the asset directory — keep all external URIs relative and contained inside the asset directory |
+| `GLTF_UNREADABLE_EXTERNAL_URI` | MEDIUM | External buffer/image URI exists but cannot be read — fix file permissions or re-embed the resource in the GLB |
 | `GLTF_TEXTURE_TOO_LARGE` | MEDIUM | A texture larger than the tier's max dimension |
 | `GLTF_MATERIAL_SLOT_EXPLOSION` | MEDIUM | More material slots than the tier allows (each is a draw call + shader variant) |
 | `GLTF_UNCOMPRESSED_GEOMETRY` | MEDIUM | No Draco/meshopt compression |

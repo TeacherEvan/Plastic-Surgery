@@ -20,6 +20,7 @@ ACTION_SCHEMA = ROOT / "schemas" / "video-polish-action.schema.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from polish_surgical_media import (  # noqa: E402
+    _build_video_filter,
     _encode_video_atomic,
     immutable_fingerprint,
     repair_contrast_hex,
@@ -392,6 +393,58 @@ class PolishSurgicalMediaTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertFalse(out.exists())
             self.assertFalse(tmp.exists())
+
+    def test_subtitle_filter_handles_apostrophe_and_comma_path(self) -> None:
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            caption_dir = Path(td) / "sub'test, weird"
+            caption_dir.mkdir()
+            srt = caption_dir / "captions.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8"
+            )
+            base = Path(td) / "base.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=320x240:d=2",
+                    "-pix_fmt",
+                    "yuv420p",
+                    str(base),
+                ],
+                check=True,
+            )
+            vf = _build_video_filter("clean", None, "16:9", 30, srt)
+            self.assertNotIn("subtitles='", vf)
+            out = Path(td) / "out.mp4"
+            res = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(base),
+                    "-vf",
+                    vf,
+                    "-frames:v",
+                    "5",
+                    str(out),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(out.exists())
 
 
 if __name__ == "__main__":

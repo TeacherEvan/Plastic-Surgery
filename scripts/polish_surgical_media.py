@@ -766,6 +766,25 @@ def _loudnorm_pass1(in_path: Path) -> str:
     )
 
 
+def _escape_filter_path(value: str) -> str:
+    """Two-level FFmpeg filtergraph escaping for a file path option value.
+
+    The filtergraph parser unescapes once (backslash, quote, brackets, comma,
+    semicolon) and the option parser again (backslash, colon, quote); quote
+    characters cannot be escaped inside single quotes, so the path is emitted
+    unquoted with both levels applied.
+    """
+    level1 = value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+    return (
+        level1.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+    )
+
+
 def _build_video_filter(
     look: str,
     target_fmt: str | None,
@@ -790,17 +809,10 @@ def _build_video_filter(
     if VIDEO_LOOKS.get(look):
         chain.append(VIDEO_LOOKS[look])
     if captions is not None:
-        esc = (
-            str(captions.resolve())
-            .replace("\\", "\\\\")
-            .replace(":", "\\:")
-            .replace("'", "\\'")
-            .replace("[", "\\[")
-            .replace("]", "\\]")
-        )
+        esc = _escape_filter_path(str(captions.resolve()))
         margin_v = 280 if target_fmt == "9:16" else 80
         chain.append(
-            f"subtitles='{esc}':force_style='FontSize=28,PrimaryColour=&HFFFFFF,"
+            f"subtitles={esc}:force_style='FontSize=28,PrimaryColour=&HFFFFFF,"
             f"OutlineColour=&H000000,Outline=2,Shadow=1,MarginV={margin_v},Alignment=2'"
         )
     chain.extend([f"fps={fps}", "setsar=1", "format=yuv420p"])
